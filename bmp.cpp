@@ -233,79 +233,103 @@ int main() {
                << (loop ? L" [loop]" : L"")
                << L". Keys: [n]ext [p]rev [space]pause [q]uit\n";
 
-    do {
-        for (size_t pos = 0; pos < order.size() && !g_quit.load(); ++pos) {
-            const Track& t = tracks[order[pos]];
-            const std::wstring song_stem = stem_name(t.path);
-            std::wcout << L"(" << (pos + 1) << L"/" << order.size() << L") " << t.title << L"\n";
+    size_t pos = 0;
+    while (!g_quit.load()) {
+        const Track& t = tracks[order[pos]];
+        const std::wstring song_stem = stem_name(t.path);
+        std::wcout << L"(" << (pos + 1) << L"/" << order.size() << L") " << t.title << L"\n";
 
-            mciSendStringW(L"close bmp_track", nullptr, 0, nullptr);
-            std::wstring open_cmd = L"open \"" + t.path + L"\" alias bmp_track";
-            if (mciSendStringW(open_cmd.c_str(), nullptr, 0, nullptr) != 0) {
-                std::wcerr << L"  Skip (cannot open): " << t.path << L"\n";
-                write_status_file(g_status_file, L"nothing");
-                continue;
+        mciSendStringW(L"close bmp_track", nullptr, 0, nullptr);
+        std::wstring open_cmd = L"open \"" + t.path + L"\" alias bmp_track";
+        if (mciSendStringW(open_cmd.c_str(), nullptr, 0, nullptr) != 0) {
+            std::wcerr << L"  Skip (cannot open): " << t.path << L"\n";
+            write_status_file(g_status_file, L"nothing");
+            if (pos + 1 < order.size()) {
+                ++pos;
+            } else if (loop) {
+                pos = 0;
+                if (shuffle) reshuffle();
+            } else {
+                break;
             }
+            continue;
+        }
 
-            if (mciSendStringW(L"play bmp_track", nullptr, 0, nullptr) != 0) {
-                std::wcerr << L"  Skip (play failed): " << t.path << L"\n";
-                mciSendStringW(L"close bmp_track", nullptr, 0, nullptr);
-                write_status_file(g_status_file, L"nothing");
-                continue;
-            }
-
-            write_status_file(g_status_file, song_stem);
-
-            bool paused = false;
-            int nav = 0;
-
-            while (!g_quit.load()) {
-                std::wstring mode = mci_query_mode();
-                if (mode.empty() || mode == L"stopped") break;
-
-                if (_kbhit()) {
-                    int ch = _getch();
-                    if (ch == 'q' || ch == 'Q') {
-                        g_quit.store(true);
-                        write_status_file(g_status_file, L"nothing");
-                        break;
-                    } else if (ch == 'n' || ch == 'N') {
-                        nav = 1;
-                        write_status_file(g_status_file, L"nothing");
-                        break;
-                    } else if (ch == 'p' || ch == 'P') {
-                        nav = -1;
-                        write_status_file(g_status_file, L"nothing");
-                        break;
-                    } else if (ch == ' ') {
-                        if (!paused) {
-                            mciSendStringW(L"pause bmp_track", nullptr, 0, nullptr);
-                            paused = true;
-                            write_status_file(g_status_file, L"nothing");
-                            std::wcout << L"  [paused]\n";
-                        } else {
-                            mciSendStringW(L"resume bmp_track", nullptr, 0, nullptr);
-                            paused = false;
-                            write_status_file(g_status_file, song_stem);
-                            std::wcout << L"  [resumed]\n";
-                        }
-                    }
-                }
-                Sleep(50);
-            }
-
+        if (mciSendStringW(L"play bmp_track", nullptr, 0, nullptr) != 0) {
+            std::wcerr << L"  Skip (play failed): " << t.path << L"\n";
             mciSendStringW(L"close bmp_track", nullptr, 0, nullptr);
             write_status_file(g_status_file, L"nothing");
+            if (pos + 1 < order.size()) {
+                ++pos;
+            } else if (loop) {
+                pos = 0;
+                if (shuffle) reshuffle();
+            } else {
+                break;
+            }
+            continue;
+        }
 
-            if (nav == -1) {
-                pos = (pos == 0) ? 0 : pos - 2;
+        write_status_file(g_status_file, song_stem);
+
+        bool paused = false;
+        int nav = 0;
+
+        while (!g_quit.load()) {
+            std::wstring mode = mci_query_mode();
+            if (mode.empty() || mode == L"stopped") break;
+
+            if (_kbhit()) {
+                int ch = _getch();
+                if (ch == 'q' || ch == 'Q') {
+                    g_quit.store(true);
+                    write_status_file(g_status_file, L"nothing");
+                    break;
+                } else if (ch == 'n' || ch == 'N') {
+                    nav = 1;
+                    write_status_file(g_status_file, L"nothing");
+                    break;
+                } else if (ch == 'p' || ch == 'P') {
+                    nav = -1;
+                    write_status_file(g_status_file, L"nothing");
+                    break;
+                } else if (ch == ' ') {
+                    if (!paused) {
+                        mciSendStringW(L"pause bmp_track", nullptr, 0, nullptr);
+                        paused = true;
+                        write_status_file(g_status_file, L"nothing");
+                        std::wcout << L"  [paused]\n";
+                    } else {
+                        mciSendStringW(L"resume bmp_track", nullptr, 0, nullptr);
+                        paused = false;
+                        write_status_file(g_status_file, song_stem);
+                        std::wcout << L"  [resumed]\n";
+                    }
+                }
+            }
+            Sleep(50);
+        }
+
+        mciSendStringW(L"close bmp_track", nullptr, 0, nullptr);
+        write_status_file(g_status_file, L"nothing");
+
+        if (g_quit.load()) break;
+
+        if (nav == -1) {
+            pos = (pos == 0) ? (order.size() - 1) : (pos - 1);
+        } else if (nav == 1) {
+            pos = (pos + 1 >= order.size()) ? 0 : (pos + 1);
+        } else {
+            if (pos + 1 < order.size()) {
+                ++pos;
+            } else if (loop) {
+                pos = 0;
+                if (shuffle) reshuffle();
+            } else {
+                break;
             }
         }
-
-        if (loop && !g_quit.load() && shuffle) {
-            reshuffle();
-        }
-    } while (loop && !g_quit.load());
+    }
 
     write_status_file(g_status_file, L"nothing");
     return 0;
